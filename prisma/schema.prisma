@@ -1,0 +1,515 @@
+// =============================================================================
+// Warehouse Management System (WMS) - Prisma Schema
+// PostgreSQL · Prisma ORM
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum WarehouseStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ProductStatus {
+  ACTIVE
+  INACTIVE
+  DISCONTINUED
+}
+
+enum SupplierStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum OrderStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum StockTakeStatus {
+  DRAFT
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum TransactionType {
+  INBOUND
+  OUTBOUND
+  TRANSFER_IN
+  TRANSFER_OUT
+  ADJUSTMENT
+}
+
+enum ReferenceType {
+  INBOUND_ORDER
+  OUTBOUND_ORDER
+  TRANSFER_ORDER
+  STOCK_TAKE
+  INVENTORY_ADJUSTMENT
+}
+
+enum RoleName {
+  ADMIN
+  WAREHOUSE_MANAGER
+  STAFF
+}
+
+// =============================================================================
+// AUTHENTICATION & AUTHORISATION
+// =============================================================================
+
+model Role {
+  id    String   @id @default(cuid())
+  name  RoleName @unique
+
+  users User[]
+
+  @@map("roles")
+}
+
+model User {
+  id        String     @id @default(cuid())
+  email     String     @unique
+  password  String
+  fullName  String
+  phone     String?
+  status    UserStatus @default(ACTIVE)
+  roleId    String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  createdInboundOrders  InboundOrder[]  @relation("InboundCreatedBy")
+  approvedInboundOrders InboundOrder[]  @relation("InboundApprovedBy")
+
+  createdOutboundOrders  OutboundOrder[] @relation("OutboundCreatedBy")
+  approvedOutboundOrders OutboundOrder[] @relation("OutboundApprovedBy")
+
+  createdTransferOrders  TransferOrder[] @relation("TransferCreatedBy")
+  approvedTransferOrders TransferOrder[] @relation("TransferApprovedBy")
+
+  createdStockTakes StockTake[] @relation("StockTakeCreatedBy")
+
+  inventoryAdjustments InventoryAdjustment[] @relation("AdjustedBy")
+
+  inventoryTransactions InventoryTransaction[] @relation("TransactionCreatedBy")
+
+  notifications Notification[]
+
+  auditLogs AuditLog[]
+
+  @@index([roleId])
+  @@index([email])
+  @@index([status])
+  @@map("users")
+}
+
+// =============================================================================
+// WAREHOUSE
+// =============================================================================
+
+model Warehouse {
+  id          String          @id @default(cuid())
+  code        String          @unique
+  name        String
+  address     String?
+  description String?
+  status      WarehouseStatus @default(ACTIVE)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  inventory             Inventory[]
+  inboundOrders         InboundOrder[]
+  outboundOrders        OutboundOrder[]
+  sourceTransfers       TransferOrder[] @relation("SourceWarehouse")
+  destinationTransfers  TransferOrder[] @relation("DestinationWarehouse")
+  stockTakes            StockTake[]
+  inventoryAdjustments  InventoryAdjustment[]
+  inventoryTransactions InventoryTransaction[]
+
+  @@index([status])
+  @@map("warehouses")
+}
+
+// =============================================================================
+// CATEGORY
+// =============================================================================
+
+model Category {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  description String?
+
+  products Product[]
+
+  @@map("categories")
+}
+
+// =============================================================================
+// SUPPLIER
+// =============================================================================
+
+model Supplier {
+  id            String         @id @default(cuid())
+  name          String
+  phone         String?
+  email         String?        @unique
+  address       String?
+  contactPerson String?
+  status        SupplierStatus @default(ACTIVE)
+
+  products      Product[]
+  inboundOrders InboundOrder[]
+
+  @@index([status])
+  @@map("suppliers")
+}
+
+// =============================================================================
+// PRODUCT
+// =============================================================================
+
+model Product {
+  id          String        @id @default(cuid())
+  sku         String        @unique
+  barcode     String        @unique
+  name        String
+  description String?
+  price       Decimal       @db.Decimal(15, 2)
+  weight      Decimal?      @db.Decimal(10, 3)
+  status      ProductStatus @default(ACTIVE)
+  categoryId  String
+  supplierId  String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  inventory             Inventory[]
+  inboundOrderItems     InboundOrderItem[]
+  outboundOrderItems    OutboundOrderItem[]
+  transferOrderItems    TransferOrderItem[]
+  stockTakeItems        StockTakeItem[]
+  inventoryAdjustments  InventoryAdjustment[]
+  inventoryTransactions InventoryTransaction[]
+
+  @@index([categoryId])
+  @@index([supplierId])
+  @@index([status])
+  @@map("products")
+}
+
+// =============================================================================
+// INVENTORY
+// =============================================================================
+
+model Inventory {
+  id                String   @id @default(cuid())
+  warehouseId       String
+  productId         String
+  quantity          Int      @default(0)
+  reservedQuantity  Int      @default(0)
+  availableQuantity Int      @default(0)
+  lastUpdatedAt     DateTime @default(now()) @updatedAt
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([warehouseId, productId])
+  @@index([warehouseId])
+  @@index([productId])
+  @@map("inventory")
+}
+
+// =============================================================================
+// INBOUND ORDERS
+// =============================================================================
+
+model InboundOrder {
+  id          String      @id @default(cuid())
+  orderNumber String      @unique
+  warehouseId String
+  supplierId  String
+  createdBy   String
+  approvedBy  String?
+  status      OrderStatus @default(DRAFT)
+  note        String?
+  createdAt   DateTime    @default(now())
+  approvedAt  DateTime?
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  supplier  Supplier  @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  creator   User      @relation("InboundCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  approver  User?     @relation("InboundApprovedBy", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  items InboundOrderItem[]
+
+  @@index([warehouseId])
+  @@index([supplierId])
+  @@index([createdBy])
+  @@index([status])
+  @@map("inbound_orders")
+}
+
+model InboundOrderItem {
+  id               String @id @default(cuid())
+  inboundOrderId   String
+  productId        String
+  quantity         Int
+  receivedQuantity Int    @default(0)
+
+  inboundOrder InboundOrder @relation(fields: [inboundOrderId], references: [id], onDelete: Cascade)
+  product      Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([inboundOrderId, productId])
+  @@index([inboundOrderId])
+  @@index([productId])
+  @@map("inbound_order_items")
+}
+
+// =============================================================================
+// OUTBOUND ORDERS
+// =============================================================================
+
+model OutboundOrder {
+  id          String      @id @default(cuid())
+  orderNumber String      @unique
+  warehouseId String
+  createdBy   String
+  approvedBy  String?
+  status      OrderStatus @default(DRAFT)
+  note        String?
+  createdAt   DateTime    @default(now())
+  approvedAt  DateTime?
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  creator   User      @relation("OutboundCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  approver  User?     @relation("OutboundApprovedBy", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  items OutboundOrderItem[]
+
+  @@index([warehouseId])
+  @@index([createdBy])
+  @@index([status])
+  @@map("outbound_orders")
+}
+
+model OutboundOrderItem {
+  id              String @id @default(cuid())
+  outboundOrderId String
+  productId       String
+  quantity        Int
+
+  outboundOrder OutboundOrder @relation(fields: [outboundOrderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([outboundOrderId, productId])
+  @@index([outboundOrderId])
+  @@index([productId])
+  @@map("outbound_order_items")
+}
+
+// =============================================================================
+// TRANSFER ORDERS
+// =============================================================================
+
+model TransferOrder {
+  id                     String      @id @default(cuid())
+  transferNumber         String      @unique
+  sourceWarehouseId      String
+  destinationWarehouseId String
+  createdBy              String
+  approvedBy             String?
+  status                 OrderStatus @default(DRAFT)
+  note                   String?
+  createdAt              DateTime    @default(now())
+  approvedAt             DateTime?
+
+  sourceWarehouse      Warehouse @relation("SourceWarehouse", fields: [sourceWarehouseId], references: [id], onDelete: Restrict)
+  destinationWarehouse Warehouse @relation("DestinationWarehouse", fields: [destinationWarehouseId], references: [id], onDelete: Restrict)
+  creator              User      @relation("TransferCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  approver             User?     @relation("TransferApprovedBy", fields: [approvedBy], references: [id], onDelete: SetNull)
+
+  items TransferOrderItem[]
+
+  @@index([sourceWarehouseId])
+  @@index([destinationWarehouseId])
+  @@index([createdBy])
+  @@index([status])
+  @@map("transfer_orders")
+}
+
+model TransferOrderItem {
+  id              String @id @default(cuid())
+  transferOrderId String
+  productId       String
+  quantity        Int
+
+  transferOrder TransferOrder @relation(fields: [transferOrderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([transferOrderId, productId])
+  @@index([transferOrderId])
+  @@index([productId])
+  @@map("transfer_order_items")
+}
+
+// =============================================================================
+// STOCK TAKE
+// =============================================================================
+
+model StockTake {
+  id          String          @id @default(cuid())
+  warehouseId String
+  createdBy   String
+  status      StockTakeStatus @default(DRAFT)
+  createdAt   DateTime        @default(now())
+  completedAt DateTime?
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  creator   User      @relation("StockTakeCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  items StockTakeItem[]
+
+  @@index([warehouseId])
+  @@index([createdBy])
+  @@index([status])
+  @@map("stock_takes")
+}
+
+model StockTakeItem {
+  id                 String @id @default(cuid())
+  stockTakeId        String
+  productId          String
+  systemQuantity     Int
+  countedQuantity    Int    @default(0)
+  differenceQuantity Int    @default(0)
+
+  stockTake StockTake @relation(fields: [stockTakeId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([stockTakeId, productId])
+  @@index([stockTakeId])
+  @@index([productId])
+  @@map("stock_take_items")
+}
+
+// =============================================================================
+// INVENTORY ADJUSTMENT
+// =============================================================================
+
+model InventoryAdjustment {
+  id                 String   @id @default(cuid())
+  warehouseId        String
+  productId          String
+  previousQuantity   Int
+  adjustedQuantity   Int
+  differenceQuantity Int
+  reason             String
+  adjustedBy         String
+  createdAt          DateTime @default(now())
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  adjuster  User      @relation("AdjustedBy", fields: [adjustedBy], references: [id], onDelete: Restrict)
+
+  @@index([warehouseId])
+  @@index([productId])
+  @@index([adjustedBy])
+  @@index([createdAt])
+  @@map("inventory_adjustments")
+}
+
+// =============================================================================
+// INVENTORY TRANSACTION (LEDGER)
+// =============================================================================
+
+model InventoryTransaction {
+  id              String          @id @default(cuid())
+  warehouseId     String
+  productId       String
+  transactionType TransactionType
+  referenceId     String
+  referenceType   ReferenceType
+  quantityBefore  Int
+  quantityChange  Int
+  quantityAfter   Int
+  createdBy       String
+  createdAt       DateTime        @default(now())
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  creator   User      @relation("TransactionCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@index([warehouseId])
+  @@index([productId])
+  @@index([transactionType])
+  @@index([referenceId, referenceType])
+  @@index([createdAt])
+  @@map("inventory_transactions")
+}
+
+// =============================================================================
+// NOTIFICATION
+// =============================================================================
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+// =============================================================================
+// AUDIT LOG
+// =============================================================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  entityType String
+  entityId   String
+  action     String
+  oldData    Json?
+  newData    Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
